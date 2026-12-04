@@ -20,9 +20,9 @@ rm -rf session-manager-plugin.pkg
 
 ### Terraform Outputs
 
-```
-![Terraform_outputs](outputs.png)
-```
+
+![Terraform_outputs](/images/outputs.png)
+
 
 ## To Connect to your private EC2 instances
 
