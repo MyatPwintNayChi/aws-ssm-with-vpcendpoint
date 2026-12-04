@@ -19,10 +19,12 @@ Traditional remote access to EC2 instances—such as public SSH, bastion/jump ho
 3. **Traceability & Governance**
    - **The Challenge**: Shared SSH keys or ad-hoc jump boxes make it difficult to answer _who_ connected, _when_ they accessed a machine, or _what_ actions were taken.
    - **How This Solves It**: Access is governed centrally through **IAM policies** and least-privilege **Security Groups**, with session initiation recorded via **AWS CloudTrail** and optional session command/output logging to **Amazon S3** or **CloudWatch Logs**.
+  
+![Cloud_Trail_Image](/images/event_histroy.png)
 
 4. **Cost Optimization**
    - **The Challenge**: Always-on bastion/jump hosts incur continuous compute and maintenance overhead, while **NAT Gateways** add recurring hourly charges plus per-GB data processing costs just to route traffic out to AWS services.
-   - **How This Solves It**: Removes bastion hosts and NAT Gateways from the private subnet access path—routing SSM traffic privately over **VPC Interface Endpoints** (and pulling the SSM Agent installer from S3 over a **Gateway Endpoint**, which carries no hourly or data-processing charge).
+   - **How This Solves It**: Removes bastion hosts and NAT Gateways from the private subnet access path—routing SSM traffic privately over **VPC Interface Endpoints**. This isolates the instances while allowing secure, keyless management without the high costs associated with NATing traffic.
 
 ---
 
@@ -30,19 +32,26 @@ Traditional remote access to EC2 instances—such as public SSH, bastion/jump ho
 
 ![Architecture Diagram](/images/Architecture.png)
 
-### How It Works
+## How It Works
 
 In a standard private subnet without a NAT Gateway or Internet Gateway route, EC2 instances cannot reach the public AWS Systems Manager endpoints over the internet. This architecture solves that by keeping all traffic strictly inside the AWS private network:
 
 1. **Isolated VPC & Multi-AZ Subnets (`fe-vpc` - `10.0.0.0/16`)**:
    - **3 Public Subnets**: `frontend-public-subnet-01` (`10.0.1.0/24`), `frontend-public-subnet-02` (`10.0.2.0/24`), and `frontend-public-subnet-03` (`10.0.3.0/24`).
    - **3 Private Subnets**: `frontend-private-subnet-01` (`10.0.253.0/24`), `frontend-private-subnet-02` (`10.0.254.0/24`), and `frontend-private-subnet-03` (`10.0.255.0/24`), each hosting a private EC2 instance (`frontend_private_instance_01` to `03`) with private route tables (`private-rtb-01` to `03`) scoped to local VPC routing (`10.0.0.0/16 -> local`).
+  
+![Instances_Image](/images/instances.png)
+     
 2. **VPC Endpoints (`ap-southeast-1`)**:
    - **Interface Endpoints (AWS PrivateLink)**: Deployed across the private subnets with Elastic Network Interfaces (ENIs) so the SSM Agent can communicate privately with AWS Systems Manager:
      - `com.amazonaws.ap-southeast-1.ssm`
      - `com.amazonaws.ap-southeast-1.ssmmessages`
      - `com.amazonaws.ap-southeast-1.ec2messages`
-   - **S3 Gateway Endpoint**: Allows the `user_data` boot script to download the `amazon-ssm-agent.deb` installer directly from the regional `ap-southeast-1` S3 bucket without outbound internet access.
+
+![Endpoints_Image](/images/endpoints.png)
+
+
+  
 3. **IAM Permissions (`frontend-session-manager-profile`)**:
    - Attaches the IAM role `frontend_session_manager_role` (with an EC2 trust relationship and the AWS-managed `AmazonSSMManagedInstanceCore` policy) to all three private EC2 instances for keyless authentication.
 4. **Least-Privilege Security Groups**:
@@ -54,9 +63,9 @@ In a standard private subnet without a NAT Gateway or Internet Gateway route, EC
 ## Key Features
 
 - **Zero Public Exposure**: No public IPs, no SSH port `22` open, and no Bastion hosts to patch or maintain.
-- **Automated Bootstrap**: Uses `user_data_base64` on Ubuntu/Debian instances to verify network isolation (`ping` check), download the SSM Agent from S3, and enable/start `amazon-ssm-agent` via `systemd` with full logging to `/var/log/user-data.log`.
+- **Private Connectivity via PrivateLink**: Routes SSM control and session traffic over VPC Interface Endpoints (`ssm`, `ssmmessages`, and `ec2messages`) inside `ap-southeast-1` without needing a NAT Gateway.
 - **High Availability Layout**: Distributed across three Availability Zones (`01`, `02`, `03`).
-- **Reproducible Infrastructure**: Modular, declarative Terraform configuration for consistent deployments.
+- **Reproducible Infrastructure**: Declarative Terraform configuration lets provision and tear down the environment consistently.
 
 ---
 
@@ -80,13 +89,11 @@ terraform init
 terraform plan
 terraform apply
 
+```
 
 
 
-
-
-
-### Install SessionManager Plugin on your laptop
+### 2. Install SessionManager Plugin on your laptop
 
 ```
 
@@ -114,6 +121,18 @@ rm -rf session-manager-plugin.pkg
 
 ```
 
+### 3. Connect via Session Manager
+Once the plugin installation finishes,
+1. Open the **AWS Systems Manager Console** → **Explore nodes** and confirm your private instances appear under **Managed nodes** as online.
+2. Start a session—no SSH key pair or public IP is needed.
+3. Verify the SSM Agent status inside the session:
+   
+   ```bash
+   systemctl status amazon-ssm-agent
+
+![Manged_Nodes_Image](/images/managed_nodes.png)
+
+
 ### Terraform Outputs
 
 
@@ -122,54 +141,17 @@ rm -rf session-manager-plugin.pkg
 
 ## To Connect to your private EC2 instances
 
-### To connect to private instance 01
+### To connect to private instance 01 and 02
 
-```
 
-$ aws ssm start-session --target i-0dc8645c2ba4013ac
 
-Starting session with SessionId: sai@hellocloud.io-7u95alc4od36lkd9hi7rk4xku4
-$ ip addr
-1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
-link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
-inet 127.0.0.1/8 scope host lo
-valid_lft forever preferred_lft forever
-inet6 ::1/128 scope host noprefixroute
-valid_lft forever preferred_lft forever
-2: enX0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9001 qdisc fq_codel state UP group default qlen 1000
-link/ether 02:80:94:4d:b5:01 brd ff:ff:ff:ff:ff:ff
-inet 10.0.253.25/24 metric 100 brd 10.0.253.255 scope global dynamic enX0
-valid_lft 2616sec preferred_lft 2616sec
-inet6 fe80::80:94ff:fe4d:b501/64 scope link
-valid_lft forever preferred_lft forever
-$ hostname
-ip-10-0-253-25
+![SSM_session_for_private_instance_01and02](/images/ssm-session01.png)
 
-```
 
-### To connect to private instance 02
 
-```
+### To connect to private instance 03
 
-$ aws ssm start-session --target i-039a8df4d71a26720
 
-Starting session with SessionId: sai@hellocloud.io-6fenrzlcba4qvag3ecg9gnipxi
-$
-$
-$ ip addr
-1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
-link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
-inet 127.0.0.1/8 scope host lo
-valid_lft forever preferred_lft forever
-inet6 ::1/128 scope host noprefixroute
-valid_lft forever preferred_lft forever
-2: enX0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9001 qdisc fq_codel state UP group default qlen 1000
-link/ether 06:09:dc:b6:8b:27 brd ff:ff:ff:ff:ff:ff
-inet 10.0.254.248/24 metric 100 brd 10.0.254.255 scope global dynamic enX0
-valid_lft 2494sec preferred_lft 2494sec
-inet6 fe80::409:dcff:feb6:8b27/64 scope link
-valid_lft forever preferred_lft forever
+![SSM_session_for_private_instance_03](/images/ssm-session02.png)
 
-```
 
-```
