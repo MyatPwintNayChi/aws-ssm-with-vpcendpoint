@@ -154,4 +154,7 @@ Once the plugin installation finishes,
 
 ![SSM_session_for_private_instance_03](/images/ssm-session02.png)
 
+### When to choose VPC Endpoints instead:
+If your private subnets must remain completely isolated from the public internet (no NAT Gateway or Internet Gateway), or if you run high-volume SSM traffic across many instances where NAT Gateway data transfer costs exceed interface endpoint hourly fees, provisioning SSM VPC interface endpoints becomes the better option.
+
 
